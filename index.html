@@ -1,0 +1,353 @@
+﻿<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#124e45">
+<title>ことの葉 | 英単語帳</title>
+<script>
+const hosted=location.protocol==='https:'||location.hostname==='localhost'
+if(hosted){
+ const manifest=document.createElement('link')
+ manifest.rel='manifest'
+ manifest.href='./manifest.webmanifest'
+ document.head.appendChild(manifest)
+}
+</script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ec;color:#183e38;font:16px/1.6 system-ui,sans-serif}main{max-width:580px;margin:auto;padding:22px 18px 48px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}header{margin-bottom:28px}strong{font-size:21px}strong:before{content:"";display:inline-block;background:#399069;width:19px;height:22px;border-radius:18px 2px;margin-right:9px;vertical-align:middle}h1{font-size:26px;margin:8px 0 18px}h2{font-size:18px}small,p,label{color:#526962;font-size:14px}button,input,textarea,.file{font:inherit;border:1px solid #ccd9d0;border-radius:14px;background:white;color:inherit;padding:12px;width:100%;min-height:48px}button,.file{cursor:pointer;font-weight:600;text-align:center;touch-action:manipulation}button:active{transform:scale(.985)}button:disabled{opacity:1;cursor:default}.primary{background:#12594c;color:white;border-color:transparent}.link{background:transparent;border:none;width:auto;padding:6px;font-size:14px}.danger{color:#a03630}.panel,.deck{background:white;border-radius:20px;padding:18px;margin:12px 0;box-shadow:0 3px 12px #183e3808}.deck{text-align:left;display:flex;align-items:center;gap:16px}.deck:before{content:"";width:37px;height:27px;border-radius:4px;background:#f2bc59;box-shadow:-4px -8px 0 -4px #d89b35;flex:none}.deck:after{content:"›";margin-left:auto;font-size:24px}.deck small{display:block;font-weight:400}span,h1,button,td{overflow-wrap:anywhere}.stack{display:grid;gap:12px}textarea{height:155px;resize:vertical}input[type=checkbox]{min-height:0;width:20px;height:20px;vertical-align:middle;accent-color:#12594c}.card{background:#124e45;color:white;min-height:245px;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;border-radius:24px;border:0}.card b,.word{font: bold 36px Georgia,serif}.card small{color:#c8e4d7}.card span{color:#ffe39f;font-size:22px}.word{text-align:center;padding:35px 12px;overflow-wrap:anywhere}.right{background:#d1efd9;border-color:#268259}.wrong{background:#ffe2da;border-color:#bf5040}progress{accent-color:#20836b;width:100%;height:10px}table{table-layout:fixed;width:100%;border-collapse:collapse}td{border-bottom:1px solid #dde5de;padding:10px 4px}details{margin:22px 0}summary{cursor:pointer;padding:10px 0}#notice:empty{display:none}#notice{background:#ffe4ba;padding:12px;border-radius:12px}
+select{font:inherit;color:inherit;background:white;border:1px solid #ccd9d0;border-radius:12px;padding:10px;width:60%}
+.ipa{display:block;font:normal 17px/1.5 "Segoe UI",sans-serif;overflow-wrap:anywhere}.card .ipa{font-size:21px;margin-bottom:8px}
+</style>
+<main><header><strong>ことの葉</strong><button class="link" onclick="home()">単語帳一覧</button></header><p id="notice" role="alert"></p><section id="app"></section></main>
+<script>
+const $=id=>document.getElementById(id),key='kotonoha.v1',esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+let count=0,pool=[]
+let books=[],book,queue,pos,quiz,miss,locked,priority=false,random=true,warning=''
+function valid(a){return Array.isArray(a)&&a.every(b=>b&&(b.ipa===undefined||(b.ipa&&typeof b.ipa==='object'&&!Array.isArray(b.ipa)&&Object.values(b.ipa).every(v=>typeof v==='string')))&&(!('stats' in Object(b))||(b.stats&&typeof b.stats==='object'&&!Array.isArray(b.stats)&&Object.values(b.stats).every(v=>Array.isArray(v)&&v.length===2&&v.every(n=>Number.isSafeInteger(n)&&n>=0)&&v[0]<=v[1])))&&typeof b.name==='string'&&b.name.trim()&&Array.isArray(b.words)&&b.words.length&&b.words.every(w=>Array.isArray(w)&&w.length===2&&w.every(s=>typeof s==='string'&&s.trim())))}
+let revision='',readFailed=false,lastBackup=0
+const statsKey=i=>key+'.stats.'+revision+'.'+i
+try{
+ const data=JSON.parse(localStorage.getItem(key)||'[]')
+ const list=Array.isArray(data)?data:data.books
+ revision=data.revision||''
+ if(revision)list.forEach((b,i)=>{
+  const stored=localStorage.getItem(statsKey(i))
+  if(stored)b.stats=JSON.parse(stored)
+ })
+ if(!valid(list))throw Error()
+ books=list
+ lastBackup=Number(localStorage.getItem(key+'.export'))||0
+}catch{readFailed=true;warning='保存データを読み込めないため自動保存を停止しました。閉じる前にJSONを保存してください。'}
+function save(answerOnly=false){
+ if(readFailed)return
+ try{
+  if(answerOnly&&revision&&!warning){
+   localStorage.setItem(statsKey(books.indexOf(book)),JSON.stringify(book.stats))
+   return
+  }
+  // Commit a complete snapshot before removing the previous score overrides.
+  const oldKeys=revision?Array.from({length:JSON.parse(localStorage.getItem(key)).books.length},(_,i)=>statsKey(i)):[]
+  const next=Date.now()+'-'+Math.random()
+  localStorage.setItem(key,JSON.stringify({revision:next,books}))
+  revision=next
+  warning=''
+  for(const old of oldKeys)localStorage.removeItem(old)
+ }catch{warning='自動保存できません。閉じる前にバックアップを保存してください。'}
+}
+function backupStatus(){
+ if(!books.length)return ''
+ const due=Date.now()-lastBackup>=7*86400000
+ return `<p>前回のJSON書き出し操作　${lastBackup?new Date(lastBackup).toLocaleDateString('ja-JP'):'未実施'}</p>${due?'<button onclick="backup()">全冊をバックアップ（JSON）</button>':''}`
+}
+function show(html){$('app').innerHTML=html;$('notice').textContent=warning;window.scrollTo(0,0)}
+function home(){show(`<div class="row"><h1>わたしの単語帳</h1><small>${books.length} 冊</small></div>
+${books.map((b,i)=>`<button class="deck" onclick="openBook(${i})"><span>${esc(b.name)}<small>${b.words.length} 語</small></span></button>`).join('')||'<div class="panel"><h2>最初の単語帳を作ろう</h2><p>英単語と和訳の2列をコピーして、単語帳ごとに保存できます。</p><button onclick="demo()">例を試す · 旅行の英語 6語</button></div>'}
+<button class="primary" onclick="edit(false)">＋ 単語帳を作る</button>
+<div id="backupState">${backupStatus()}</div><details><summary>端末間の引き継ぎ・バックアップ</summary><div class="stack"><button onclick="backup()">全冊を保存（JSON）</button><label class="file">別端末のJSONで全冊を置き換える<input hidden type="file" onchange="transfer(this)"></label>
+<small>端末を切り替える前に全冊を保存し、次の端末で読み込んでください。両方の成績は合算されません。</small>
+<button onclick="transfer(null)">前回の置き換え直前に戻す</button>
+<label class="file">ファイルから追加復元<input hidden type="file" onchange="restore(this)"></label></div><p>全冊と成績を端末にJSONファイルとしてダウンロードします。「追加復元」は既存の単語帳に追加されます。</p></details><p>データはこのブラウザ内に保存します。ファイルの移動や閲覧データの削除に備え、バックアップを取ってください。</p>`)}
+function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(books.map(({name,words,stats,ipa})=>({name,words,stats,ipa})))],{type:'application/json'}));a.download='kotonoha-'+Date.now()+'.json';a.click();lastBackup=Date.now();try{localStorage.setItem(key+'.export',String(lastBackup))}catch{}$('backupState').innerHTML=backupStatus();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+async function transfer(input){
+ const undoKey=key+'.beforeTransfer'
+ const file=input?.files[0]
+ if(input&&!file)return
+ if(input)input.value=''
+ if(readFailed||warning){alert('自動保存の問題を解消してから引き継いでください。');return}
+ try{
+  const raw=file?await file.text():localStorage.getItem(undoKey)
+  if(!file&&!raw){alert('戻せるデータがありません。');return}
+  const data=JSON.parse(raw)
+  if(!valid(data)||!data.length)throw Error()
+  const incoming=data.map(({name,words,stats,ipa})=>({name,words,stats,ipa}))
+  const source=file?file.name:'前回の置き換え直前のデータ'
+  if(!confirm(source+'\n'+incoming.length+'冊・'+incoming.reduce((n,b)=>n+b.words.length,0)+'語\nこの端末の全'+books.length+'冊と成績を置き換えます。成績は合算されません。続けますか？'))return
+  const previous=books
+  if(file&&previous.length)localStorage.setItem(undoKey,JSON.stringify(previous))
+  books=incoming
+  const oldRevision=revision
+  save()
+  if(revision===oldRevision){
+   books=previous
+   alert('保存できなかったため、置き換えを中止しました。端末の空き容量を確認してください。')
+   home()
+   return
+  }
+  if(!file)localStorage.removeItem(undoKey)
+  home()
+  alert('全'+books.length+'冊を読み込みました。')
+ }catch{alert('引き継ぎできませんでした。JSONファイルとブラウザの空き容量を確認してください。')}
+}
+async function restore(input){try{let a=JSON.parse(await input.files[0].text());if(!valid(a)||!a.length)throw Error();if(confirm(a.length+'冊を追加しますか？')){books=books.concat(a.map(({name,words,stats,ipa})=>({name,words,stats,ipa})));save();home()}}catch{alert('有効なバックアップを選んでください。')}input.value=''}
+function demo(){edit(false);$('name').value='旅行の英語';$('data').value='ticket,切符,/ˈtɪkɪt/\nstation,駅,/ˈsteɪʃən/\nluggage,荷物\ndeparture,出発\narrival,到着\npassport,旅券'}
+function pronunciation(pair){
+ return book.ipa?.[JSON.stringify(pair)]||''
+}
+function ipaLine(pair){
+ const value=pronunciation(pair)
+ return value?'<small class="ipa">'+esc(value)+'</small>':''
+}
+function parse(raw,previous={}){
+ const ipa={}
+let lines=raw.replace(/^\uFEFF/,'').split(/\r\n?|\n/),sep=lines.find(s=>s.trim())?.includes('\t')?'\t':',',words=[]
+lines.forEach((line,i)=>{
+if(!line.trim())return
+let fields=[],v='',quoted=false
+for(let j=0;j<line.length;j++){
+let c=line[j]
+if(c==='"'&&quoted&&line[j+1]==='"'){v+='"';j++}
+else if(c==='"')quoted=!quoted
+else if(c===sep&&!quoted){fields.push(v.trim());v=''}
+else v+=c
+}
+fields.push(v.trim())
+if(quoted||fields.length<2||fields.length>3||!fields[0]||!fields[1])throw Error((i+1)+'行目を確認してください。英単語、和訳、発音記号（任意）の順で入力してください。')
+if(!words.length&&/^(英単語|英語|english|word|単語)$/i.test(fields[0])&&/^(和訳|意味|日本語|訳|japanese|meaning|translation)$/i.test(fields[1]))return
+const pair=fields.slice(0,2),id=JSON.stringify(pair)
+const value=fields[2]??previous[id]
+if(value)ipa[id]=value
+words.push(pair)
+})
+if(!words.length)throw Error('単語を入力してください。')
+return {words,ipa}}
+function edit(existing){show(`<h1>${existing?'単語帳を編集':'新しい単語帳'}</h1><div class="stack"><label>単語帳の名前<input id="name" placeholder="例　英検・第1週"></label><label class="file">Excel・CSV・TSVを選ぶ<input type="file" hidden onchange="readList(this)"></label><label>英単語・和訳・発音記号（任意）<textarea id="data" placeholder="apple,りんご,/ˈæpəl/&#10;orange,オレンジ"></textarea>Excelは先頭シートのA列が英単語、B列が和訳、C列が発音記号です。タブまたはカンマ区切りの2〜3列も使えます。ファイルを選ぶと入力欄を置き換えます。</label><div role="alert" class="danger" id="err"></div>${existing?'<button id="merge" onclick="mergeIpa()">発音記号だけ反映</button><small>英単語と和訳が一致する行の発音記号だけを保存します。空欄は無視します。「保存する」は単語一覧も置き換えます。</small>':''}<button class="primary" id="commit" onclick="commit(${existing})">保存する</button><button onclick="${existing?'detail':'home'}()">キャンセル</button></div>`)
+if(existing){$('name').value=book.name;$('data').value=book.words.map(w=>(pronunciation(w)?[...w,pronunciation(w)]:w).map(s=>'"'+s.replaceAll('"','""')+'"').join('\t')).join('\n')}}
+// Read only the workbook parts needed for two columns. No network access.
+function archive(buffer){
+ const view=new DataView(buffer),u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true)
+ const files=new Map(),decoder=new TextDecoder(),limit=16*1024*1024
+ let end=buffer.byteLength-22
+ while(end>=0&&u32(end)!==0x06054b50)end--
+ if(end<0)throw Error('Excelファイルを開けません。')
+ let offset=u32(end+16)
+ for(let i=0;i<u16(end+10);i++){
+  if(u32(offset)!==0x02014b50)throw Error('ZIP形式が不正です。')
+  let len=u16(offset+28)
+  files.set(decoder.decode(new Uint8Array(buffer,offset+46,len)),offset)
+  offset+=46+len+u16(offset+30)+u16(offset+32)
+ }
+ return async path=>{
+  const p=files.get(path)
+  if(p===undefined)throw Error('Excelのシート情報がありません。')
+  const h=u32(p+42),start=h+30+u16(h+26)+u16(h+28),method=u16(p+10)
+  let bytes=new Uint8Array(buffer,start,u32(p+20))
+  if(u32(p+24)>limit||bytes.length>limit)throw Error('シートが大きすぎます。')
+  if(method===8){
+   const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
+   bytes=new Uint8Array(u32(p+24))
+   let n=0
+   while(true){
+    const {done,value}=await reader.read()
+    if(done)break
+    if(n+value.length>bytes.length){await reader.cancel();throw Error('展開サイズが不正です。')}
+    bytes.set(value,n);n+=value.length
+   }
+  }else if(method!==0)throw Error('未対応の圧縮形式です。')
+  const doc=new DOMParser().parseFromString(decoder.decode(bytes),'application/xml')
+  if(doc.querySelector('parsererror'))throw Error('Excelのデータを解析できません。')
+  return doc
+ }
+}
+async function excel(buffer){
+ const read=archive(buffer)
+ const tags=(root,name)=>Array.from(root.getElementsByTagNameNS('*',name))
+ const sheet=tags(await read('xl/workbook.xml'),'sheet')[0]
+ const id=Array.from(sheet.attributes).find(a=>a.localName==='id')?.value
+ const rels=tags(await read('xl/_rels/workbook.xml.rels'),'Relationship')
+ const path=r=>new URL(r.getAttribute('Target'),'https://local.invalid/xl/').pathname.slice(1)
+ const strings=rels.find(r=>r.getAttribute('Type').endsWith('/sharedStrings'))
+ const rich=node=>tags(node,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent).join('')
+ const shared=strings?tags(await read(path(strings)),'si').map(rich):[]
+ const doc=await read(path(rels.find(r=>r.getAttribute('Id')===id)))
+ let lines=[]
+ for(const row of tags(doc,'row')){
+  const pair=['','']
+  for(const cell of tags(row,'c')){
+   const col=/^([ABC])\d+$/.exec(cell.getAttribute('r'))
+   if(!col)continue
+   let type=cell.getAttribute('t'),v=tags(cell,'v')[0]?.textContent||''
+   if(type==='s')v=shared[Number(v)]
+   if(type==='inlineStr')v=rich(cell)
+   pair['ABC'.indexOf(col[1])]=v.replace(/[\t\r\n]+/g,' ').trim()
+  }
+  if(pair[0]||pair[1])lines.push(pair.map(s=>'"'+s.replaceAll('"','""')+'"').join('\t'))
+ }
+ return lines.join('\n')
+}
+async function readList(input){
+ const f=input.files[0]
+ if(!f)return
+ input.value=''
+ const button=$('commit')
+ button.disabled=true;if($('merge'))$('merge').disabled=true
+ $('err').textContent='読み込み中…'
+ try{
+  if(f.size>32*1024*1024)throw Error('32MB以下のファイルを選んでください。')
+  let bytes=await f.arrayBuffer(),s
+  if(/\.xlsx$/i.test(f.name)||new Uint8Array(bytes,0,Math.min(bytes.byteLength,1))[0]===80&&new Uint8Array(bytes)[1]===75)s=await excel(bytes)
+  else{
+   if(/\.xls$/i.test(f.name))throw Error('.xlsx形式で保存し直してください。')
+   try{s=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
+   catch{s=new TextDecoder('shift_jis',{fatal:true}).decode(bytes)}
+  }
+  if(!input.isConnected)return
+  if(!s.trim())throw Error('先頭シートのA列とB列を確認してください。')
+  $('data').value=s
+  if(!$('name').value)$('name').value=f.name.replace(/\.[^.]+$/,'')
+  $('err').textContent=''
+ }catch(e){if(input.isConnected)$('err').textContent='読み込めませんでした。'+e.message}
+ finally{button.disabled=false;if(input.isConnected&&$('merge'))$('merge').disabled=false}
+}
+function mergeIpa(){
+ try{
+  const {ipa}=parse($('data').value)
+  const updates={}
+  for(const w of book.words){
+   const id=JSON.stringify(w)
+   if(ipa[id]&&ipa[id]!==pronunciation(w))updates[id]=ipa[id]
+  }
+  const n=Object.keys(updates).length
+  if(!n)throw Error('更新対象がありません。英単語・和訳の一致と3列目の発音記号を確認してください。')
+  if(!confirm(n+'件の発音記号を更新します。単語の順番と成績は変わりません。'))return
+  book.ipa={...book.ipa,...updates}
+  save()
+  detail()
+ }catch(e){$('err').textContent=e.message}
+}
+function commit(existing){try{let name=$('name').value.trim();if(!name)throw Error('名前を入力してください。');let {words,ipa}=parse($('data').value,existing?book.ipa:undefined);if(existing){Object.assign(book,{name,words,ipa});ranges.delete(book)}else{book={name,words,ipa};books.push(book)}save();detail()}catch(e){$('err').textContent=e.message}}
+function openBook(i){book=books[i];detail()}
+function meanings(){return [...new Set(book.words.map(w=>w[1]))]}
+function score(w){return book.stats?.[JSON.stringify(w)]||[0,0]}
+function rate(w){let [hits,total]=score(w);return total?hits/total:0.5}
+function record(ok){
+ const word=queue[pos], [hits,total]=score(word)
+ book.stats??={}
+ book.stats[JSON.stringify(word)]=[hits+Number(ok),total+1]
+ if(!ok)miss.push(word)
+ save(true)
+ $('notice').textContent=warning
+}
+function summary(w){
+ const [hits,total]=score(w)
+ return total?Math.round(100*hits/total)+'%<br><small>'+hits+' / '+total+'</small>':'未回答'
+}
+const ranges=new WeakMap()
+let page=0
+function rangeOf(){
+ const r=ranges.get(book)
+ return Array.isArray(r)&&r.length===2&&r.every(Number.isInteger)&&r[0]>=1&&r[0]<=r[1]&&r[1]<=book.words.length?r:[1,book.words.length]
+}
+function changeRange(reset=false){
+ if(reset){$('first').value=1;$('last').value=book.words.length}
+ const a=Number($('first').value),b=Number($('last').value)
+ const ok=Number.isInteger(a)&&Number.isInteger(b)&&a>=1&&a<=b&&b<=book.words.length
+ if(ok)ranges.set(book,[a,b])
+ $('rangeInfo').textContent=ok?(b-a+1)+'語中 '+Math.min(count||Infinity,b-a+1)+'語を出題': '1〜'+book.words.length+'の整数で開始番号 ≦ 終了番号にしてください。'
+ $('rangeInfo').className=ok?'':'danger'
+ document.querySelectorAll('.begin').forEach(btn=>btn.disabled=!ok)
+}
+function fillScores(panel){
+ if(!panel.open||!panel.isConnected)return
+ page=Math.floor((rangeOf()[0]-1)/100)
+ showPage(0)
+}
+function showPage(step){
+ page+=step
+ const offset=100*page
+ $('scores').innerHTML=book.words.slice(offset,offset+100).map(([a,b],i)=>`<tr><td><small>${offset+i+1}</small><br>${esc(a)}${ipaLine([a,b])}</td><td>${esc(b)}</td><td style="text-align:center">${summary([a,b])}</td></tr>`).join('')
+ $('pages').innerHTML=`<button onclick="showPage(-1)" ${page?'':'disabled'}>前へ</button><span>${page+1}/${Math.ceil(book.words.length/100)}</span><button onclick="showPage(1)" ${offset+100>=book.words.length?'disabled':''}>次へ</button>`
+}
+function detail(){let n=Math.min(4,meanings().length);show(`<small>${book.words.length} 語</small><h1>${esc(book.name)}</h1><div class="stack"><div class="row"><b>出題範囲（登録順）</b><button class="link" onclick="changeRange(true)">全範囲に戻す</button></div><div class="row"><label>開始番号<input type="number" inputmode="numeric" id="first" min="1" max="${book.words.length}" value="${rangeOf()[0]}" oninput="changeRange()"></label>〜<label>終了番号<input type="number" inputmode="numeric" id="last" min="1" max="${book.words.length}" value="${rangeOf()[1]}" oninput="changeRange()"></label></div><label class="row">出題数<select onchange="count=Number(this.value);changeRange()">${[0,30,50,100].map(n=>`<option value="${n}" ${count===n?'selected':''}>${n?n+'語':'全語'}</option>`).join('')}</select></label><small><span id="rangeInfo" aria-live="polite"></span></small><label><input type="checkbox" ${random?'checked':''} onchange="random=this.checked"> 順番をシャッフル</label><label><input type="checkbox" ${priority?'checked':''} onchange="priority=this.checked"> 苦手な単語を優先</label><small>優先時は正答率が低い順に出題します。範囲内に異なる和訳が4つ未満の場合、選択肢には単語帳全体を使います。未回答は並び順のみ50%扱いで、シャッフルは同率内に適用します。</small><button class="primary begin" onclick="start(false)">フラッシュカード</button>${n>1?`<button class="begin" onclick="start(true)">${n}択クイズ</button>`:'<p>クイズには異なる和訳が2つ以上必要です。</p>'}</div><details ontoggle="fillScores(this)"><summary>全単語と正答率</summary><p>クイズと自己採点の合計（正解数 / 回答数）</p><div class="row" id="pages"></div><table><tr><th>番号・英単語</th><th>和訳</th><th>正答率</th></tr><tbody id="scores"></tbody></table></details><div class="row"><button onclick="edit(true)">編集</button><button class="link danger" onclick="removeBook()">削除</button></div>`);changeRange()}
+function removeBook(){if(confirm(book.name+' を削除しますか？')){books.splice(books.indexOf(book),1);save();home()}}
+function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function start(q,items=book.words){
+ quiz=q
+ const [first,last]=rangeOf()
+ const selected=book.words.slice(first-1,last)
+ queue=items===book.words?selected.slice():items.slice()
+ pool=q?[...new Set(selected.map(w=>w[1]))]:[]
+ if(q&&pool.length<4)pool=meanings()
+ if(random)shuffle(queue)
+ if(priority)queue=queue.map(w=>({w,r:rate(w)})).sort((a,b)=>a.r-b.r).map(item=>item.w)
+ if(count&&items===book.words)queue=queue.slice(0,count)
+ pos=0
+ miss=[]
+ render()
+}
+function choices(answer){
+ const options=new Set([answer])
+ while(options.size<Math.min(4,pool.length))options.add(pool[Math.floor(Math.random()*pool.length)])
+ return [...options]
+}
+function render(){
+locked=false
+if(pos===queue.length){show(`<h1>おつかれさま！</h1><div class="panel word">${(pos-miss.length)+' / '+pos+' 正解'}</div><div class="stack">${miss.length?`<button class="primary" onclick="start(quiz,miss)">間違えた ${miss.length} 語を再挑戦</button>`:''}<button onclick="start(quiz)">同じ設定でもう一度</button><button onclick="detail()">単語帳に戻る</button></div>`);return}
+let [word,answer]=queue[pos],next=pos===queue.length-1?'結果を見る':'次へ →'
+let top=`<div class="row"><span>${esc(book.name)}</span><button class="link" onclick="detail()">終了</button></div><small>${pos+1} / ${queue.length}</small><progress value="${pos+1}" max="${queue.length}"></progress>`
+if(!quiz){show(top+`<div class="stack"><button class="card" onclick="flip()"><b>${esc(word)}</b><span id="meaning" hidden>${ipaLine(queue[pos])}${esc(answer)}</span><small id="hint">タップして和訳を見る</small></button><div id="grading" hidden><div class="row"><button class="wrong" onclick="grade(false)">× 間違えた</button><button class="right" onclick="grade(true)">○ 正解した</button></div></div></div>`);return}
+let options=choices(answer)
+show(top+`<div class="word">${esc(word)}</div><div class="stack">${shuffle(options).map(s=>`<button class="option" onclick="check(this)">${esc(s)}</button>`).join('')}<div id="feedback" role="status"></div><button hidden id="next" class="primary" onclick="advance()">${next}</button></div>`)}
+function grade(ok){
+ if(locked||quiz||$('meaning').hidden)return
+ locked=true
+ record(ok)
+ advance()
+}
+function flip(){$('meaning').hidden=!$('meaning').hidden;$('grading').hidden=$('meaning').hidden;$('hint').textContent=$('meaning').hidden?'タップして和訳を見る':'タップして和訳を隠す'}
+function advance(){pos++;render()}
+function check(btn){if(locked)return;locked=true;let answer=queue[pos][1],ok=btn.textContent===answer;record(ok);if(!ok){btn.classList.add('wrong')}
+document.querySelectorAll('.option').forEach(b=>{b.disabled=true;if(b.textContent===answer)b.classList.add('right')})
+$('feedback').textContent=ok?'正解！':'正解は「'+answer+'」です';$('feedback').insertAdjacentHTML('beforeend',ipaLine(queue[pos]));$('next').hidden=false}
+home()
+if(hosted){
+ const status=document.createElement('p')
+ status.id='offlineStatus'
+ status.textContent='オフライン用データを準備中…'
+ document.querySelector('main').appendChild(status)
+ function ready(){
+  status.textContent='オフラインでも学習できます。'
+ }
+ if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'})
+   .then(()=>navigator.serviceWorker.ready).then(ready)
+   .catch(()=>status.textContent='オフラインの準備に失敗しました。オンラインで再読み込みしてください。')
+ }else status.textContent='このブラウザではオンラインでご利用ください。'
+ let installPrompt
+ const install=document.createElement('button')
+ install.hidden=true
+ install.textContent='ホーム画面にインストール'
+ document.querySelector('main').appendChild(install)
+ window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault()
+  installPrompt=event
+  install.hidden=false
+ })
+ install.onclick=async()=>{
+  install.hidden=true
+  if(installPrompt)await installPrompt.prompt()
+  installPrompt=null
+ }
+ window.addEventListener('appinstalled',()=>install.hidden=true)
+}
+</script></html>
+
