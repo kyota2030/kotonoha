@@ -108,7 +108,7 @@ function ipaLine(pair){
  return value?'<small class="ipa">'+esc(value)+'</small>':''
 }
 function parse(raw,previous={}){
- const ipa={}
+ const ipa={},omitted=new Set()
 let lines=raw.replace(/^\uFEFF/,'').split(/\r\n?|\n/),sep=lines.find(s=>s.trim())?.includes('\t')?'\t':',',words=[]
 lines.forEach((line,i)=>{
 if(!line.trim())return
@@ -124,13 +124,14 @@ fields.push(v.trim())
 if(quoted||fields.length<2||fields.length>3||!fields[0]||!fields[1])throw Error((i+1)+'行目を確認してください。英単語、和訳、発音記号（任意）の順で入力してください。')
 if(!words.length&&/^(英単語|英語|english|word|単語)$/i.test(fields[0])&&/^(和訳|意味|日本語|訳|japanese|meaning|translation)$/i.test(fields[1]))return
 const pair=fields.slice(0,2),id=JSON.stringify(pair)
+if(fields.length===2)omitted.add(id)
 const value=fields[2]??previous[id]
 if(value)ipa[id]=value
 words.push(pair)
 })
 if(!words.length)throw Error('単語を入力してください。')
-return {words,ipa}}
-function edit(existing){show(`<h1>${existing?'単語帳を編集':'新しい単語帳'}</h1><div class="stack"><label>単語帳の名前<input id="name" placeholder="例　英検・第1週"></label><label class="file">Excel・CSV・TSVを選ぶ<input type="file" hidden onchange="readList(this)"></label><label>英単語・和訳・発音記号（任意）<textarea id="data" placeholder="apple,りんご,/ˈæpəl/&#10;orange,オレンジ"></textarea>Excelは先頭シートのA列が英単語、B列が和訳、C列が発音記号です。タブまたはカンマ区切りの2〜3列も使えます。ファイルを選ぶと入力欄を置き換えます。</label><div role="alert" class="danger" id="err"></div>${existing?'<button id="merge" onclick="mergeIpa()">発音記号だけ反映</button><small>英単語と和訳が一致する行の発音記号だけを保存します。空欄は無視します。「保存する」は単語一覧も置き換えます。</small>':''}<button class="primary" id="commit" onclick="commit(${existing})">保存する</button><button onclick="${existing?'detail':'home'}()">キャンセル</button></div>`)
+return {words,ipa,omitted}}
+function edit(existing){show(`<h1>${existing?'単語帳を編集':'新しい単語帳'}</h1><div class="stack"><label>単語帳の名前<input id="name" placeholder="例　英検・第1週"></label><label class="file">Excel・CSV・TSVを選ぶ<input type="file" hidden onchange="readList(this)"></label><label>英単語・和訳・発音記号（任意）<textarea id="data" placeholder="apple,りんご,/ˈæpəl/&#10;orange,オレンジ"></textarea>Excelは先頭シートのA列が英単語、B列が和訳、C列が発音記号です。タブまたはカンマ区切りの2〜3列も使えます。ファイルを選ぶと入力欄を置き換えます。</label><div role="alert" class="danger" id="err"></div>${existing?'<button id="merge" onclick="mergeIpa()">発音記号だけ反映</button><small>英単語と和訳が一致する行の発音記号だけを保存します。空欄は無視します。「保存する」は一覧を置き換えます。和訳が変わっても、英単語が更新前後とも1行なら成績を引き継ぎます。重複時は和訳も一致する行のみ対象です。</small>':''}<button class="primary" id="commit" onclick="commit(${existing})">保存する</button><button onclick="${existing?'detail':'home'}()">キャンセル</button></div>`)
 if(existing){$('name').value=book.name;$('data').value=book.words.map(w=>(pronunciation(w)?[...w,pronunciation(w)]:w).map(s=>'"'+s.replaceAll('"','""')+'"').join('\t')).join('\n')}}
 // Read only the workbook parts needed for two columns. No network access.
 function archive(buffer){
@@ -234,7 +235,62 @@ function mergeIpa(){
   detail()
  }catch(e){$('err').textContent=e.message}
 }
-function commit(existing){try{let name=$('name').value.trim();if(!name)throw Error('名前を入力してください。');let {words,ipa}=parse($('data').value,existing?book.ipa:undefined);if(existing){Object.assign(book,{name,words,ipa});ranges.delete(book)}else{book={name,words,ipa};books.push(book)}save();detail()}catch(e){$('err').textContent=e.message}}
+// Keep the existing pair keys for backups and for homographs with different meanings.
+function indexSpellings(words){
+ const map=new Map()
+ for(const pair of words)map.set(pair[0],map.has(pair[0])?null:JSON.stringify(pair))
+ return map
+}
+function planEdit(old,{words,ipa,omitted}){
+ const before=indexSpellings(old.words),after=indexSpellings(words)
+ const exact=new Set(old.words.map(w=>JSON.stringify(w)))
+ const stats={...old.stats}, ambiguous=new Set()
+ let changed=0,retained=0,conflicts=0
+ for(const pair of words){
+  const spelling=pair[0],id=JSON.stringify(pair)
+  if(!exact.has(id)&&before.has(spelling)){
+   const previous=before.get(spelling)
+   if(previous&&after.get(spelling)){
+    changed++
+    if(old.stats?.[previous]){
+     if(stats[id])conflicts++
+     stats[id]=old.stats[previous]
+     delete stats[previous]
+    }
+    if(omitted.has(id)&&old.ipa?.[previous])ipa[id]=old.ipa[previous]
+   }else ambiguous.add(spelling)
+  }
+  if(stats[id]?.[1])retained++
+ }
+ const removed=old.words.filter(([word])=>!after.has(word)).length
+ const notes=[
+  '単語帳を更新しますか？',
+  old.words.length+'行 → '+words.length+'行（更新後に成績がある行は'+retained+'行）',
+  '英単語の一致で和訳を更新：'+changed+'行',
+  '一覧から外れる英単語：'+removed+'行'
+ ]
+ if(ambiguous.size)notes.push('重複のため別の和訳から成績を移さない英単語：'+ambiguous.size+'件（'+[...ambiguous].slice(0,5).join('、')+'）')
+ if(conflicts)notes.push('変更先に過去の成績がある'+conflicts+'件は現在の成績で上書きします。合算はしません。')
+ return {words,ipa,stats,message:notes.join('\n')}
+}
+function commit(existing){
+ try{
+  const name=$('name').value.trim()
+  if(!name)throw Error('名前を入力してください。')
+  const parsed=parse($('data').value,existing?book.ipa:undefined)
+  if(existing){
+   const {message,...updates}=planEdit(book,parsed)
+   if(!confirm(message))return
+   Object.assign(book,{name,...updates})
+   ranges.delete(book)
+  }else{
+   book={name,words:parsed.words,ipa:parsed.ipa}
+   books.push(book)
+  }
+  save()
+  detail()
+ }catch(e){$('err').textContent=e.message}
+}
 function openBook(i){book=books[i];detail()}
 function meanings(){return [...new Set(book.words.map(w=>w[1]))]}
 function score(w){return book.stats?.[JSON.stringify(w)]||[0,0]}
@@ -350,4 +406,3 @@ if(hosted){
  window.addEventListener('appinstalled',()=>install.hidden=true)
 }
 </script></html>
-
