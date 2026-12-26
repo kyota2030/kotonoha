@@ -59,7 +59,7 @@ function backupStatus(){
  const due=Date.now()-lastBackup>=7*86400000
  return `<p>前回のJSON書き出し操作　${lastBackup?new Date(lastBackup).toLocaleDateString('ja-JP'):'未実施'}</p>${due?'<button onclick="backup()">全冊をバックアップ（JSON）</button>':''}`
 }
-function show(html){$('app').innerHTML=html;$('notice').textContent=warning;window.scrollTo(0,0)}
+function show(html){stopTimer();$('app').innerHTML=html;$('notice').textContent=warning;window.scrollTo(0,0)}
 function home(){show(`<div class="row"><h1>わたしの単語帳</h1><small>${books.length} 冊</small></div>
 ${books.map((b,i)=>`<button class="deck" onclick="openBook(${i})"><span>${esc(b.name)}<small>${b.words.length} 語</small></span></button>`).join('')||'<div class="panel"><h2>最初の単語帳を作ろう</h2><p>英単語と和訳の2列をコピーして、単語帳ごとに保存できます。</p><button onclick="demo()">例を試す · 旅行の英語 6語</button></div>'}
 <button class="primary" onclick="edit(false)">＋ 単語帳を作る</button>
@@ -333,10 +333,58 @@ function showPage(step){
  $('scores').innerHTML=book.words.slice(offset,offset+100).map(([a,b],i)=>`<tr><td><small>${offset+i+1}</small><br>${esc(a)}${ipaLine([a,b])}</td><td>${esc(b)}</td><td style="text-align:center">${summary([a,b])}</td></tr>`).join('')
  $('pages').innerHTML=`<button onclick="showPage(-1)" ${page?'':'disabled'}>前へ</button><span>${page+1}/${Math.ceil(book.words.length/100)}</span><button onclick="showPage(1)" ${offset+100>=book.words.length?'disabled':''}>次へ</button>`
 }
-function detail(){let n=Math.min(4,meanings().length);show(`<small>${book.words.length} 語</small><h1>${esc(book.name)}</h1><div class="stack"><div class="row"><b>出題範囲（登録順）</b><button class="link" onclick="changeRange(true)">全範囲に戻す</button></div><div class="row"><label>開始番号<input type="number" inputmode="numeric" id="first" min="1" max="${book.words.length}" value="${rangeOf()[0]}" oninput="changeRange()"></label>〜<label>終了番号<input type="number" inputmode="numeric" id="last" min="1" max="${book.words.length}" value="${rangeOf()[1]}" oninput="changeRange()"></label></div><label class="row">出題数<select onchange="count=Number(this.value);changeRange()">${[0,30,50,100].map(n=>`<option value="${n}" ${count===n?'selected':''}>${n?n+'語':'全語'}</option>`).join('')}</select></label><small><span id="rangeInfo" aria-live="polite"></span></small><label><input type="checkbox" ${random?'checked':''} onchange="random=this.checked"> 順番をシャッフル</label><label><input type="checkbox" ${priority?'checked':''} onchange="priority=this.checked"> 苦手な単語を優先</label><small>優先時は正答率が低い順に出題します。範囲内に異なる和訳が4つ未満の場合、選択肢には単語帳全体を使います。未回答は並び順のみ50%扱いで、シャッフルは同率内に適用します。</small><button class="primary begin" onclick="start(false)">フラッシュカード</button>${n>1?`<button class="begin" onclick="start(true)">${n}択クイズ</button>`:'<p>クイズには異なる和訳が2つ以上必要です。</p>'}</div><details ontoggle="fillScores(this)"><summary>全単語と正答率</summary><p>クイズと自己採点の合計（正解数 / 回答数）</p><div class="row" id="pages"></div><table><tr><th>番号・英単語</th><th>和訳</th><th>正答率</th></tr><tbody id="scores"></tbody></table></details><div class="row"><button onclick="edit(true)">編集</button><button class="link danger" onclick="removeBook()">削除</button></div>`);changeRange()}
+function detail(){let n=Math.min(4,meanings().length);show(`<small>${book.words.length} 語</small><h1>${esc(book.name)}</h1><div class="stack"><div class="row"><b>出題範囲（登録順）</b><button class="link" onclick="changeRange(true)">全範囲に戻す</button></div><div class="row"><label>開始番号<input type="number" inputmode="numeric" id="first" min="1" max="${book.words.length}" value="${rangeOf()[0]}" oninput="changeRange()"></label>〜<label>終了番号<input type="number" inputmode="numeric" id="last" min="1" max="${book.words.length}" value="${rangeOf()[1]}" oninput="changeRange()"></label></div><label class="row">出題数<select onchange="count=Number(this.value);changeRange()">${[0,30,50,100].map(n=>`<option value="${n}" ${count===n?'selected':''}>${n?n+'語':'全語'}</option>`).join('')}</select></label><small><span id="rangeInfo" aria-live="polite"></span></small><label class="row">制限時間（秒／問）<input id="seconds" type="number" style="width:35%" inputmode="numeric" min="0" max="86400" step="1" required value="${seconds}"></label><small>0秒で無制限。クイズは選択まで、カードは初めてめくるまで計ります。時間切れは不正解になります。</small><label><input type="checkbox" ${random?'checked':''} onchange="random=this.checked"> 順番をシャッフル</label><label><input type="checkbox" ${priority?'checked':''} onchange="priority=this.checked"> 苦手な単語を優先</label><small>優先時は正答率が低い順に出題します。範囲内に異なる和訳が4つ未満の場合、選択肢には単語帳全体を使います。未回答は並び順のみ50%扱いで、シャッフルは同率内に適用します。</small><button class="primary begin" onclick="start(false)">フラッシュカード</button>${n>1?`<button class="begin" onclick="start(true)">${n}択クイズ</button>`:'<p>クイズには異なる和訳が2つ以上必要です。</p>'}</div><details ontoggle="fillScores(this)"><summary>全単語と正答率</summary><p>クイズと自己採点の合計（正解数 / 回答数）</p><div class="row" id="pages"></div><table><tr><th>番号・英単語</th><th>和訳</th><th>正答率</th></tr><tbody id="scores"></tbody></table></details><div class="row"><button onclick="edit(true)">編集</button><button class="link danger" onclick="removeBook()">削除</button></div>`);changeRange()}
 function removeBook(){if(confirm(book.name+' を削除しますか？')){books.splice(books.indexOf(book),1);save();home()}}
 function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+let seconds=0,deadline=0,timerId=null
+function stopTimer(){
+ clearTimeout(timerId)
+ timerId=null
+ deadline=0
+}
+function beginTimer(){
+ if(!seconds)return
+ deadline=Date.now()+seconds*1000
+ tick()
+}
+function tick(){
+ if(!deadline)return
+ clearTimeout(timerId)
+ const remaining=deadline-Date.now()
+ if(remaining<=0){timeUp();return}
+ const left=Math.ceil(remaining/1000)
+ $('clock').textContent='残り '+left+' 秒'
+ $('clock').className=left<=3?'danger':''
+ timerId=setTimeout(tick,remaining-(left-1)*1000)
+}
+document.addEventListener('visibilitychange',tick)
+function acceptInTime(){
+ if(locked)return false
+ if(deadline&&Date.now()>=deadline){timeUp();return false}
+ stopTimer()
+ if($('clock'))$('clock').hidden=true
+ return true
+}
+function timeUp(){
+ if(locked||!deadline)return
+ stopTimer()
+ $('clock').textContent='× 時間切れ（不正解）'
+ $('clock').className='danger'
+ if(quiz){finishQuiz(null);return}
+ locked=true
+ record(false)
+ $('meaning').hidden=false
+ $('grading').hidden=true
+ $('hint').textContent='答えを確認して次へ進んでください'
+ $('flash').disabled=true
+ $('next').hidden=false
+}
 function start(q,items=book.words){
+ const setting=$('seconds')
+ if(setting){
+  if(!setting.reportValidity())return
+  seconds=setting.valueAsNumber
+ }
  quiz=q
  const [first,last]=rangeOf()
  const selected=book.words.slice(first-1,last)
@@ -359,19 +407,26 @@ function render(){
 locked=false
 if(pos===queue.length){show(`<h1>おつかれさま！</h1><div class="panel word">${(pos-miss.length)+' / '+pos+' 正解'}</div><div class="stack">${miss.length?`<button class="primary" onclick="start(quiz,miss)">間違えた ${miss.length} 語を再挑戦</button>`:''}<button onclick="start(quiz)">同じ設定でもう一度</button><button onclick="detail()">単語帳に戻る</button></div>`);return}
 let [word,answer]=queue[pos],next=pos===queue.length-1?'結果を見る':'次へ →'
-let top=`<div class="row"><span>${esc(book.name)}</span><button class="link" onclick="detail()">終了</button></div><small>${pos+1} / ${queue.length}</small><progress value="${pos+1}" max="${queue.length}"></progress>`
-if(!quiz){show(top+`<div class="stack"><button class="card" onclick="flip()"><b>${esc(word)}</b><span id="meaning" hidden>${ipaLine(queue[pos])}${esc(answer)}</span><small id="hint">タップして和訳を見る</small></button><div id="grading" hidden><div class="row"><button class="wrong" onclick="grade(false)">× 間違えた</button><button class="right" onclick="grade(true)">○ 正解した</button></div></div></div>`);return}
+let top=`<div class="row"><span>${esc(book.name)}</span><button class="link" onclick="detail()">終了</button></div><small>${pos+1} / ${queue.length}</small><progress value="${pos+1}" max="${queue.length}"></progress><div id="clock" style="text-align:center;font-weight:bold" role="status"></div>`
+if(!quiz){show(top+`<div class="stack"><button id="flash" class="card" onclick="flip()"><b>${esc(word)}</b><span id="meaning" hidden>${ipaLine(queue[pos])}${esc(answer)}</span><small id="hint">タップして和訳を見る</small></button><div id="grading" hidden><div class="row"><button class="wrong" onclick="grade(false)">× 間違えた</button><button class="right" onclick="grade(true)">○ 正解した</button></div></div><button hidden id="next" class="primary" onclick="advance()">${next}</button></div>`);beginTimer();return}
 let options=choices(answer)
-show(top+`<div class="word">${esc(word)}</div><div class="stack">${shuffle(options).map(s=>`<button class="option" onclick="check(this)">${esc(s)}</button>`).join('')}<div id="feedback" role="status"></div><button hidden id="next" class="primary" onclick="advance()">${next}</button></div>`)}
+show(top+`<div class="word">${esc(word)}</div><div class="stack">${shuffle(options).map(s=>`<button class="option" onclick="check(this)">${esc(s)}</button>`).join('')}<div id="feedback" role="status"></div><button hidden id="next" class="primary" onclick="advance()">${next}</button></div>`);beginTimer()}
 function grade(ok){
  if(locked||quiz||$('meaning').hidden)return
  locked=true
  record(ok)
  advance()
 }
-function flip(){$('meaning').hidden=!$('meaning').hidden;$('grading').hidden=$('meaning').hidden;$('hint').textContent=$('meaning').hidden?'タップして和訳を見る':'タップして和訳を隠す'}
+function flip(){if(!acceptInTime())return;$('meaning').hidden=!$('meaning').hidden;$('grading').hidden=$('meaning').hidden;$('hint').textContent=$('meaning').hidden?'タップして和訳を見る':'タップして和訳を隠す'}
 function advance(){pos++;render()}
-function check(btn){if(locked)return;locked=true;let answer=queue[pos][1],ok=btn.textContent===answer;record(ok);if(!ok){btn.classList.add('wrong')}
+function check(btn){
+ if(acceptInTime())finishQuiz(btn)
+}
+function finishQuiz(btn){
+ locked=true
+ const answer=queue[pos][1],ok=btn?.textContent===answer
+ record(ok)
+ if(btn&&!ok)btn.classList.add('wrong')
 document.querySelectorAll('.option').forEach(b=>{b.disabled=true;if(b.textContent===answer)b.classList.add('right')})
 $('feedback').textContent=ok?'正解！':'正解は「'+answer+'」です';$('feedback').insertAdjacentHTML('beforeend',ipaLine(queue[pos]));$('next').hidden=false}
 home()
