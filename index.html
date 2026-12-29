@@ -20,6 +20,12 @@ select{font:inherit;color:inherit;background:white;border:1px solid #ccd9d0;bord
 </style>
 <main><header><strong>ことの葉</strong><button class="link" onclick="home()">単語帳一覧</button></header><p id="notice" role="alert"></p><section id="app"></section><details id="cloudPanel" hidden>
 <summary>PC・スマホの自動同期</summary>
+<label class="row">同期する回線<select id="networkMode">
+<option value="any">モバイル通信も許可</option>
+<option value="wifi">Wi-Fiのみ</option>
+</select></label>
+<p id="networkInfo" role="status"></p>
+<small>この端末だけの設定です。Wi-Fi限定時は、Wi-Fiと確認できるまで単語帳と成績の送受信を保留します。</small>
 <p id="cloudState" role="status">未設定 · この端末だけに保存中</p>
 <form class="stack" id="loginForm">
 <small>自分のFirebaseプロジェクトの設定を入力してください。初回は最新のデータがある端末から接続します。</small>
@@ -458,6 +464,38 @@ $('feedback').textContent=ok?'正解！':'正解は「'+answer+'」です';$('fe
 }
 const syncKey=key+'.cloud2'
 let cloud=null,remote,baseline=null,busy=false,syncTimer,conflictVersion
+const networkKey=syncKey+'.network'
+const connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection
+let connecting=false,savedCloud
+function allowed(){
+ return navigator.onLine!==false&&($('networkMode').value==='any'||connection?.type==='wifi')
+}
+function updateNetwork(){
+ const ok=allowed()
+ const type=connection?.type
+ const label=navigator.onLine===false?'オフライン':({wifi:'Wi-Fi',cellular:'モバイル通信',ethernet:'有線LAN'})[type]||'回線の種類を判定できません'
+ $('networkInfo').textContent=label+(ok?'':' · 同期を保留中')
+ $('cloudState').hidden=!ok
+ $('conflict').querySelectorAll('button').forEach(btn=>btn.disabled=!ok)
+ $('loginForm').querySelector('button').disabled=!ok
+ if(!ok){
+  clearTimeout(syncTimer)
+  syncTimer=null
+  if(cloud&&!cloud.paused){
+   cloud.paused=true
+   cloud.connected=false
+   cloud.db.goOffline(cloud.database)
+  }
+  return
+ }
+ if(cloud){
+  if(cloud.paused){
+   cloud.paused=false
+   cloud.db.goOnline(cloud.database)
+  }
+  scheduleSync(300)
+ }else if(savedCloud&&!connecting)connectCloud(savedCloud)
+}
 const state=message=>{$('cloudState').textContent=message}
 function packed(list){
  return JSON.stringify(list.map(({name,words,stats={},ipa={},tips={}})=>({name,words,stats,ipa,tips})))
@@ -477,7 +515,7 @@ function combine(base,left,right){
  return left
 }
 function scheduleSync(delay=1800){
- if(!cloud)return
+ if(!cloud||!allowed())return
  if(delay===10000&&syncTimer)return
  clearTimeout(syncTimer)
  syncTimer=setTimeout(()=>{syncTimer=null;syncNow()},delay)
@@ -492,7 +530,7 @@ function resolveSync(mode){
  if(confirm(message))syncNow(mode)
 }
 async function syncNow(mode){
- if(!cloud||remote===undefined)return
+ if(!cloud||!cloud.connected||!allowed()||remote===undefined)return
  if(busy){scheduleSync(1000);return}
  if(readFailed||warning){state('端末の保存エラーのため同期を停止しました。');return}
  busy=true
@@ -546,11 +584,12 @@ async function syncNow(mode){
     }
     client.initialApproved=true
    }
+   if(!allowed()||!client.connected){updateNetwork();return}
    const entry={body,version:crypto.randomUUID()}
    localStorage.setItem(client.storage+'.pending',entry.version)
    state('同期中…')
    const result=await client.db.runTransaction(client.ref,current=>
-    (current?.version??null)===(seen?.version??null)?entry:undefined,{applyLocally:false})
+    allowed()&&(current?.version??null)===(seen?.version??null)?entry:undefined,{applyLocally:false})
    if(result.committed)setBase(entry)
    localStorage.removeItem(client.storage+'.pending')
    if(!result.committed){remote=result.snapshot.val();scheduleSync(100);return}
@@ -562,6 +601,8 @@ async function syncNow(mode){
  finally{busy=false}
 }
 async function connectCloud(config,password){
+ if(connecting||cloud||!allowed())return
+ connecting=true
  $('loginForm').hidden=true
  $('logout').hidden=false
  state('接続中…')
@@ -584,13 +625,16 @@ async function connectCloud(config,password){
   baseline=JSON.parse(localStorage.getItem(storage)||'null')
   const database=db.getDatabase(instance)
   const ref=db.ref(database,'users/'+user.uid+'/library')
-  cloud={storage,db,ref,session,auth}
+  cloud={storage,db,ref,session,auth,database,connected:false,paused:false}
+  updateNetwork()
   db.onValue(db.ref(database,'.info/connected'),snap=>{
+   cloud.connected=snap.val()&&!cloud.paused
    state(snap.val()?'接続済み · 同期を確認中':'オフライン · 再接続後に同期します')
    if(snap.val())scheduleSync(500)
   })
   db.onValue(ref,snap=>{remote=snap.val();scheduleSync(100)},()=>state('アクセスできません。データベースのルールとUIDを確認してください。'))
  }catch{state('接続できません。オンラインで再読み込みするか、同期を解除して設定を確認してください。')}
+ finally{connecting=false}
 }
 async function disconnectCloud(){
  if(!confirm('この端末の同期を解除しますか？ 端末とクラウドの単語帳は残ります。'))return
@@ -604,11 +648,27 @@ $('loginForm').onsubmit=e=>{
  $('pass').value=''
  connectCloud({projectId:$('project').value.trim(),apiKey:$('apiKey').value.trim(),databaseURL:$('dbUrl').value.trim(),email:$('email').value.trim()},password)
 }
-window.addEventListener('online',()=>{if(cloud)scheduleSync(300);else if(savedCloud)connectCloud(savedCloud)})
-document.addEventListener('visibilitychange',()=>scheduleSync(100))
-let savedCloud
-try{savedCloud=JSON.parse(localStorage.getItem(syncKey))}catch{}
-if(savedCloud)connectCloud(savedCloud)
+try{
+ savedCloud=JSON.parse(localStorage.getItem(syncKey))
+ if(localStorage.getItem(networkKey)==='wifi')$('networkMode').value='wifi'
+}catch{$('networkMode').value='wifi'}
+$('networkMode').onchange=()=>{
+ updateNetwork()
+ try{localStorage.setItem(networkKey,$('networkMode').value)}
+ catch{alert('回線設定を保存できません。再起動後に再確認してください。')}
+}
+window.addEventListener('storage',event=>{
+ if(event.key===networkKey){
+  $('networkMode').value=event.newValue==='wifi'?'wifi':'any'
+  updateNetwork()
+ }
+})
+if(savedCloud){$('loginForm').hidden=true;$('logout').hidden=false}
+connection?.addEventListener?.('change',updateNetwork)
+window.addEventListener('online',updateNetwork)
+window.addEventListener('offline',updateNetwork)
+document.addEventListener('visibilitychange',updateNetwork)
+updateNetwork()
 
 home()
 if(hosted){
