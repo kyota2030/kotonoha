@@ -18,12 +18,29 @@ if(hosted){
 select{font:inherit;color:inherit;background:white;border:1px solid #ccd9d0;border-radius:12px;padding:10px;width:60%}
 .ipa{display:block;font:normal 17px/1.5 "Segoe UI",sans-serif;overflow-wrap:anywhere}.card .ipa{font-size:21px;margin-bottom:8px}
 </style>
-<main><header><strong>ことの葉</strong><button class="link" onclick="home()">単語帳一覧</button></header><p id="notice" role="alert"></p><section id="app"></section></main>
+<main><header><strong>ことの葉</strong><button class="link" onclick="home()">単語帳一覧</button></header><p id="notice" role="alert"></p><section id="app"></section><details id="cloudPanel" hidden>
+<summary>PC・スマホの自動同期</summary>
+<p id="cloudState" role="status">未設定 · この端末だけに保存中</p>
+<form class="stack" id="loginForm">
+<small>自分のFirebaseプロジェクトの設定を入力してください。初回は最新のデータがある端末から接続します。</small>
+<label>プロジェクト ID<input id="project" required pattern="[a-z0-9\-]+"></label>
+<label>ウェブ API キー<input id="apiKey" required></label>
+<label>Realtime Database URL<input id="dbUrl" type="url" required></label>
+<label>メールアドレス<input id="email" type="email" autocomplete="username" required></label>
+<label>パスワード<input id="pass" type="password" autocomplete="current-password" required></label>
+<button class="primary">ログインして同期する</button></form>
+<div id="conflict" hidden>
+<p>両方に異なる記録があります。必要なら先に両端末のJSONを保存してください。選ばなかった側のデータは置き換わります。</p>
+<button onclick="resolveSync('pull')">クラウドの全冊を使う</button>
+<button onclick="resolveSync('push')">この端末の全冊を使う</button>
+</div>
+<button id="logout" hidden onclick="disconnectCloud()">この端末の同期を解除</button>
+</details></main>
 <script>
 const $=id=>document.getElementById(id),key='kotonoha.v1',esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 let count=0,pool=[]
 let books=[],book,queue,pos,quiz,miss,locked,priority=false,random=true,warning=''
-function valid(a){return Array.isArray(a)&&a.every(b=>b&&(b.ipa===undefined||(b.ipa&&typeof b.ipa==='object'&&!Array.isArray(b.ipa)&&Object.values(b.ipa).every(v=>typeof v==='string')))&&(!('stats' in Object(b))||(b.stats&&typeof b.stats==='object'&&!Array.isArray(b.stats)&&Object.values(b.stats).every(v=>Array.isArray(v)&&v.length===2&&v.every(n=>Number.isSafeInteger(n)&&n>=0)&&v[0]<=v[1])))&&typeof b.name==='string'&&b.name.trim()&&Array.isArray(b.words)&&b.words.length&&b.words.every(w=>Array.isArray(w)&&w.length===2&&w.every(s=>typeof s==='string'&&s.trim())))}
+function valid(a){return Array.isArray(a)&&a.every(b=>b&&(b.tips===undefined||(b.tips&&typeof b.tips==="object"&&!Array.isArray(b.tips)&&Object.values(b.tips).every(v=>typeof v==="string")))&&(b.ipa===undefined||(b.ipa&&typeof b.ipa==='object'&&!Array.isArray(b.ipa)&&Object.values(b.ipa).every(v=>typeof v==='string')))&&(!('stats' in Object(b))||(b.stats&&typeof b.stats==='object'&&!Array.isArray(b.stats)&&Object.values(b.stats).every(v=>Array.isArray(v)&&v.length===2&&v.every(n=>Number.isSafeInteger(n)&&n>=0)&&v[0]<=v[1])))&&typeof b.name==='string'&&b.name.trim()&&Array.isArray(b.words)&&b.words.length&&b.words.every(w=>Array.isArray(w)&&w.length===2&&w.every(s=>typeof s==='string'&&s.trim())))}
 let revision='',readFailed=false,lastBackup=0
 const statsKey=i=>key+'.stats.'+revision+'.'+i
 try{
@@ -39,6 +56,7 @@ try{
  lastBackup=Number(localStorage.getItem(key+'.export'))||0
 }catch{readFailed=true;warning='保存データを読み込めないため自動保存を停止しました。閉じる前にJSONを保存してください。'}
 function save(answerOnly=false){
+ scheduleSync(answerOnly?10000:1000)
  if(readFailed)return
  try{
   if(answerOnly&&revision&&!warning){
@@ -59,15 +77,15 @@ function backupStatus(){
  const due=Date.now()-lastBackup>=7*86400000
  return `<p>前回のJSON書き出し操作　${lastBackup?new Date(lastBackup).toLocaleDateString('ja-JP'):'未実施'}</p>${due?'<button onclick="backup()">全冊をバックアップ（JSON）</button>':''}`
 }
-function show(html){stopTimer();$('app').innerHTML=html;$('notice').textContent=warning;window.scrollTo(0,0)}
+function show(html){$('cloudPanel').hidden=true;stopTimer();$('app').innerHTML=html;$('notice').textContent=warning;window.scrollTo(0,0)}
 function home(){show(`<div class="row"><h1>わたしの単語帳</h1><small>${books.length} 冊</small></div>
 ${books.map((b,i)=>`<button class="deck" onclick="openBook(${i})"><span>${esc(b.name)}<small>${b.words.length} 語</small></span></button>`).join('')||'<div class="panel"><h2>最初の単語帳を作ろう</h2><p>英単語と和訳の2列をコピーして、単語帳ごとに保存できます。</p><button onclick="demo()">例を試す · 旅行の英語 6語</button></div>'}
 <button class="primary" onclick="edit(false)">＋ 単語帳を作る</button>
 <div id="backupState">${backupStatus()}</div><details><summary>端末間の引き継ぎ・バックアップ</summary><div class="stack"><button onclick="backup()">全冊を保存（JSON）</button><label class="file">別端末のJSONで全冊を置き換える<input hidden type="file" onchange="transfer(this)"></label>
 <small>端末を切り替える前に全冊を保存し、次の端末で読み込んでください。両方の成績は合算されません。</small>
 <button onclick="transfer(null)">前回の置き換え直前に戻す</button>
-<label class="file">ファイルから追加復元<input hidden type="file" onchange="restore(this)"></label></div><p>全冊と成績を端末にJSONファイルとしてダウンロードします。「追加復元」は既存の単語帳に追加されます。</p></details><p>データはこのブラウザ内に保存します。ファイルの移動や閲覧データの削除に備え、バックアップを取ってください。</p>`)}
-function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(books.map(({name,words,stats,ipa})=>({name,words,stats,ipa})))],{type:'application/json'}));a.download='kotonoha-'+Date.now()+'.json';a.click();lastBackup=Date.now();try{localStorage.setItem(key+'.export',String(lastBackup))}catch{}$('backupState').innerHTML=backupStatus();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+<label class="file">ファイルから追加復元<input hidden type="file" onchange="restore(this)"></label></div><p>全冊と成績を端末にJSONファイルとしてダウンロードします。「追加復元」は既存の単語帳に追加されます。</p></details><p>データはこのブラウザ内に保存します。ファイルの移動や閲覧データの削除に備え、バックアップを取ってください。</p>`);$('cloudPanel').hidden=false;scheduleSync(100)}
+function backup(){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(books.map(({name,words,stats,ipa,tips})=>({name,words,stats,ipa,tips})))],{type:'application/json'}));a.download='kotonoha-'+Date.now()+'.json';a.click();lastBackup=Date.now();try{localStorage.setItem(key+'.export',String(lastBackup))}catch{}$('backupState').innerHTML=backupStatus();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function transfer(input){
  const undoKey=key+'.beforeTransfer'
  const file=input?.files[0]
@@ -79,7 +97,7 @@ async function transfer(input){
   if(!file&&!raw){alert('戻せるデータがありません。');return}
   const data=JSON.parse(raw)
   if(!valid(data)||!data.length)throw Error()
-  const incoming=data.map(({name,words,stats,ipa})=>({name,words,stats,ipa}))
+  const incoming=data.map(({name,words,stats,ipa,tips})=>({name,words,stats,ipa,tips}))
   const source=file?file.name:'前回の置き換え直前のデータ'
   if(!confirm(source+'\n'+incoming.length+'冊・'+incoming.reduce((n,b)=>n+b.words.length,0)+'語\nこの端末の全'+books.length+'冊と成績を置き換えます。成績は合算されません。続けますか？'))return
   const previous=books
@@ -98,7 +116,7 @@ async function transfer(input){
   alert('全'+books.length+'冊を読み込みました。')
  }catch{alert('引き継ぎできませんでした。JSONファイルとブラウザの空き容量を確認してください。')}
 }
-async function restore(input){try{let a=JSON.parse(await input.files[0].text());if(!valid(a)||!a.length)throw Error();if(confirm(a.length+'冊を追加しますか？')){books=books.concat(a.map(({name,words,stats,ipa})=>({name,words,stats,ipa})));save();home()}}catch{alert('有効なバックアップを選んでください。')}input.value=''}
+async function restore(input){try{let a=JSON.parse(await input.files[0].text());if(!valid(a)||!a.length)throw Error();if(confirm(a.length+'冊を追加しますか？')){books=books.concat(a.map(({name,words,stats,ipa,tips})=>({name,words,stats,ipa,tips})));save();home()}}catch{alert('有効なバックアップを選んでください。')}input.value=''}
 function demo(){edit(false);$('name').value='旅行の英語';$('data').value='ticket,切符,/ˈtɪkɪt/\nstation,駅,/ˈsteɪʃən/\nluggage,荷物\ndeparture,出発\narrival,到着\npassport,旅券'}
 function pronunciation(pair){
  return book.ipa?.[JSON.stringify(pair)]||''
@@ -108,7 +126,7 @@ function ipaLine(pair){
  return value?'<small class="ipa">'+esc(value)+'</small>':''
 }
 function parse(raw,previous={}){
- const ipa={},omitted=new Set()
+ const ipa={},tips={},tipOmitted=new Set(),omitted=new Set()
 let lines=raw.replace(/^\uFEFF/,'').split(/\r\n?|\n/),sep=lines.find(s=>s.trim())?.includes('\t')?'\t':',',words=[]
 lines.forEach((line,i)=>{
 if(!line.trim())return
@@ -121,18 +139,20 @@ else if(c===sep&&!quoted){fields.push(v.trim());v=''}
 else v+=c
 }
 fields.push(v.trim())
-if(quoted||fields.length<2||fields.length>3||!fields[0]||!fields[1])throw Error((i+1)+'行目を確認してください。英単語、和訳、発音記号（任意）の順で入力してください。')
+if(quoted||fields.length<2||fields.length>4||!fields[0]||!fields[1])throw Error((i+1)+'行目を確認してください。英単語、和訳、発音記号（任意）、TIPS（任意）の順で入力してください。')
 if(!words.length&&/^(英単語|英語|english|word|単語)$/i.test(fields[0])&&/^(和訳|意味|日本語|訳|japanese|meaning|translation)$/i.test(fields[1]))return
 const pair=fields.slice(0,2),id=JSON.stringify(pair)
+if(fields.length<4)tipOmitted.add(id)
+else if(fields[3])tips[id]=fields[3]
 if(fields.length===2)omitted.add(id)
 const value=fields[2]??previous[id]
 if(value)ipa[id]=value
 words.push(pair)
 })
 if(!words.length)throw Error('単語を入力してください。')
-return {words,ipa,omitted}}
-function edit(existing){show(`<h1>${existing?'単語帳を編集':'新しい単語帳'}</h1><div class="stack"><label>単語帳の名前<input id="name" placeholder="例　英検・第1週"></label><label class="file">Excel・CSV・TSVを選ぶ<input type="file" hidden onchange="readList(this)"></label><label>英単語・和訳・発音記号（任意）<textarea id="data" placeholder="apple,りんご,/ˈæpəl/&#10;orange,オレンジ"></textarea>Excelは先頭シートのA列が英単語、B列が和訳、C列が発音記号です。タブまたはカンマ区切りの2〜3列も使えます。ファイルを選ぶと入力欄を置き換えます。</label><div role="alert" class="danger" id="err"></div>${existing?'<button id="merge" onclick="mergeIpa()">発音記号だけ反映</button><small>英単語と和訳が一致する行の発音記号だけを保存します。空欄は無視します。「保存する」は一覧を置き換えます。和訳が変わっても、英単語が更新前後とも1行なら成績を引き継ぎます。重複時は和訳も一致する行のみ対象です。</small>':''}<button class="primary" id="commit" onclick="commit(${existing})">保存する</button><button onclick="${existing?'detail':'home'}()">キャンセル</button></div>`)
-if(existing){$('name').value=book.name;$('data').value=book.words.map(w=>(pronunciation(w)?[...w,pronunciation(w)]:w).map(s=>'"'+s.replaceAll('"','""')+'"').join('\t')).join('\n')}}
+return {words,ipa,tips,tipOmitted,omitted}}
+function edit(existing){show(`<h1>${existing?'単語帳を編集':'新しい単語帳'}</h1><div class="stack"><label>単語帳の名前<input id="name" placeholder="例　英検・第1週"></label><label class="file">Excel・CSV・TSVを選ぶ<input type="file" hidden onchange="readList(this)"></label><label>英単語・和訳・発音記号・TIPS（後ろ2列は任意）<textarea id="data" placeholder="apple,りんご,/ˈæpəl/&#10;orange,オレンジ"></textarea>Excelは先頭シートのA列が英単語、B列が和訳、C列が発音記号、D列がTIPSです。タブまたはカンマ区切りの2〜4列も使えます。ファイルを選ぶと入力欄を置き換えます。</label><div role="alert" class="danger" id="err"></div>${existing?'<button id="merge" onclick="mergeIpa()">発音記号だけ反映</button><small>英単語と和訳が一致する行の発音記号だけを保存します。空欄は無視します。「保存する」は一覧を置き換えます。和訳が変わっても、英単語が更新前後とも1行なら成績を引き継ぎます。重複時は和訳も一致する行のみ対象です。</small>':''}<button class="primary" id="commit" onclick="commit(${existing})">保存する</button><button onclick="${existing?'detail':'home'}()">キャンセル</button></div>`)
+if(existing){$('name').value=book.name;$('data').value=book.words.map(w=>(book.tips?.[JSON.stringify(w)]?[...w,pronunciation(w),book.tips[JSON.stringify(w)]]:pronunciation(w)?[...w,pronunciation(w)]:w).map(s=>'"'+s.replaceAll('"','""')+'"').join('\t')).join('\n')}}
 // Read only the workbook parts needed for two columns. No network access.
 function archive(buffer){
  const view=new DataView(buffer),u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true)
@@ -184,12 +204,12 @@ async function excel(buffer){
  for(const row of tags(doc,'row')){
   const pair=['','']
   for(const cell of tags(row,'c')){
-   const col=/^([ABC])\d+$/.exec(cell.getAttribute('r'))
+   const col=/^([ABCD])\d+$/.exec(cell.getAttribute('r'))
    if(!col)continue
    let type=cell.getAttribute('t'),v=tags(cell,'v')[0]?.textContent||''
    if(type==='s')v=shared[Number(v)]
    if(type==='inlineStr')v=rich(cell)
-   pair['ABC'.indexOf(col[1])]=v.replace(/[\t\r\n]+/g,' ').trim()
+   pair['ABCD'.indexOf(col[1])]=v.replace(/[\t\r\n]+/g,' ').trim()
   }
   if(pair[0]||pair[1])lines.push(pair.map(s=>'"'+s.replaceAll('"','""')+'"').join('\t'))
  }
@@ -241,13 +261,17 @@ function indexSpellings(words){
  for(const pair of words)map.set(pair[0],map.has(pair[0])?null:JSON.stringify(pair))
  return map
 }
-function planEdit(old,{words,ipa,omitted}){
+function planEdit(old,{words,ipa,tips,tipOmitted,omitted}){
  const before=indexSpellings(old.words),after=indexSpellings(words)
  const exact=new Set(old.words.map(w=>JSON.stringify(w)))
  const stats={...old.stats}, ambiguous=new Set()
  let changed=0,retained=0,conflicts=0
  for(const pair of words){
   const spelling=pair[0],id=JSON.stringify(pair)
+  if(tipOmitted.has(id)){
+   const source=exact.has(id)?id:after.get(spelling)&&before.get(spelling)
+   if(source&&old.tips?.[source])tips[id]=old.tips[source]
+  }
   if(!exact.has(id)&&before.has(spelling)){
    const previous=before.get(spelling)
    if(previous&&after.get(spelling)){
@@ -271,7 +295,7 @@ function planEdit(old,{words,ipa,omitted}){
  ]
  if(ambiguous.size)notes.push('重複のため別の和訳から成績を移さない英単語：'+ambiguous.size+'件（'+[...ambiguous].slice(0,5).join('、')+'）')
  if(conflicts)notes.push('変更先に過去の成績がある'+conflicts+'件は現在の成績で上書きします。合算はしません。')
- return {words,ipa,stats,message:notes.join('\n')}
+ return {words,ipa,tips,stats,message:notes.join('\n')}
 }
 function commit(existing){
  try{
@@ -284,7 +308,7 @@ function commit(existing){
    Object.assign(book,{name,...updates})
    ranges.delete(book)
   }else{
-   book={name,words:parsed.words,ipa:parsed.ipa}
+   book={name,words:parsed.words,ipa:parsed.ipa,tips:parsed.tips}
    books.push(book)
   }
   save()
@@ -428,7 +452,164 @@ function finishQuiz(btn){
  record(ok)
  if(btn&&!ok)btn.classList.add('wrong')
 document.querySelectorAll('.option').forEach(b=>{b.disabled=true;if(b.textContent===answer)b.classList.add('right')})
-$('feedback').textContent=ok?'正解！':'正解は「'+answer+'」です';$('feedback').insertAdjacentHTML('beforeend',ipaLine(queue[pos]));$('next').hidden=false}
+$('feedback').textContent=ok?'正解！':'正解は「'+answer+'」です';$('feedback').insertAdjacentHTML('beforeend',ipaLine(queue[pos]));$('next').hidden=false
+ const tip=book.tips?.[JSON.stringify(queue[pos])]
+ if(tip)$('next').insertAdjacentHTML('afterend','<aside class="panel" style="margin:0;overflow-wrap:anywhere;white-space:pre-wrap"><b>TIPS</b><br>'+esc(tip)+'</aside>')
+}
+const syncKey=key+'.cloud2'
+let cloud=null,remote,baseline=null,busy=false,syncTimer,conflictVersion
+const state=message=>{$('cloudState').textContent=message}
+function packed(list){
+ return JSON.stringify(list.map(({name,words,stats={},ipa={},tips={}})=>({name,words,stats,ipa,tips})))
+}
+function combine(base,left,right){
+ // Only combine new answers for unchanged lists. Never infer which edited row was meant.
+ const shape=list=>JSON.stringify(list.map(({name,words,ipa,tips})=>[name,words,ipa,tips]))
+ if(shape(base)!==shape(left)||shape(base)!==shape(right))return null
+ for(let i=0;i<base.length;i++){
+  const a=base[i].stats,b=left[i].stats,c=right[i].stats
+  for(const id of new Set([...Object.keys(a),...Object.keys(b),...Object.keys(c)])){
+   const [h,t]=a[id]||[0,0],[x,y]=b[id]||[0,0],[u,v]=c[id]||[0,0]
+   if(x<h||u<h||y-x<t-h||v-u<t-h)return null
+   b[id]=[x+u-h,y+v-t]
+  }
+ }
+ return left
+}
+function scheduleSync(delay=1800){
+ if(!cloud)return
+ if(delay===10000&&syncTimer)return
+ clearTimeout(syncTimer)
+ syncTimer=setTimeout(()=>{syncTimer=null;syncNow()},delay)
+}
+function setBase(entry){
+ localStorage.setItem(cloud.storage,JSON.stringify(entry))
+ baseline=entry
+}
+function resolveSync(mode){
+ if(!remote||remote.version!==conflictVersion||busy)return
+ const message=mode==='pull'?'端末のデータをクラウドの内容に置き換えますか？':'クラウドと他の同期端末をこの端末の内容で置き換えますか？'
+ if(confirm(message))syncNow(mode)
+}
+async function syncNow(mode){
+ if(!cloud||remote===undefined)return
+ if(busy){scheduleSync(1000);return}
+ if(readFailed||warning){state('端末の保存エラーのため同期を停止しました。');return}
+ busy=true
+ const seen=remote,client=cloud
+ try{
+  let body=packed(books)
+  const here=!$('cloudPanel').hidden
+  const pending=localStorage.getItem(client.storage+'.pending')
+  if(pending&&seen?.version===pending){
+   setBase(seen)
+   localStorage.removeItem(client.storage+'.pending')
+  }
+  const other=seen&&JSON.parse(seen.body)
+  if(seen&&(!valid(other)||!seen.version))throw Error()
+  $('conflict').hidden=true
+  if(!seen&&!books.length){state('接続済み · 最初の単語帳を待っています');return}
+  if(!seen&&baseline){state('クラウドのデータが見つからないため同期を停止しました。');return}
+  if(seen&&seen.version!==baseline?.version){
+   if(!here){state('一覧に戻ると最新データを反映します');return}
+   let merged
+   if(mode==='push')merged=books
+   else if(mode==='pull')merged=other
+   else if(pending)merged=null
+   else if(!baseline)merged=(!books.length||seen.body===body)?other:null
+   else if(body===baseline.body)merged=other
+   else if(seen.body===baseline.body)merged=books
+   else merged=combine(JSON.parse(baseline.body),JSON.parse(body),other)
+   if(!merged){
+    conflictVersion=seen.version
+    $('conflict').hidden=false
+    $('cloudPanel').open=true
+    state('同期保留 · 端末 '+books.length+'冊／クラウド '+other.length+'冊。自動で統合できません。')
+    return
+   }
+   if(merged!==books){
+    const prior=books
+    books=merged
+    save()
+    if(warning){books=prior;home();throw Error()}
+    home()
+    body=packed(books)
+   }
+   setBase(seen)
+   localStorage.removeItem(client.storage+'.pending')
+  }
+  if(!seen||body!==seen.body){
+   if(!seen&&!baseline&&!client.initialApproved){
+    if(!here||client.declined)return
+    if(!confirm('全単語帳の内容と成績を指定したFirebaseに初めて保存しますか？')){
+     client.declined=true;state('初回送信を保留中。同期解除で停止できます。');return
+    }
+    client.initialApproved=true
+   }
+   const entry={body,version:crypto.randomUUID()}
+   localStorage.setItem(client.storage+'.pending',entry.version)
+   state('同期中…')
+   const result=await client.db.runTransaction(client.ref,current=>
+    (current?.version??null)===(seen?.version??null)?entry:undefined,{applyLocally:false})
+   if(result.committed)setBase(entry)
+   localStorage.removeItem(client.storage+'.pending')
+   if(!result.committed){remote=result.snapshot.val();scheduleSync(100);return}
+   if(remote===seen)remote=entry
+  }
+  if(body!==packed(books)||remote?.version!==baseline?.version){scheduleSync(500);return}
+  state('同期済み · '+new Date().toLocaleTimeString('ja-JP'))
+ }catch{state('同期保留 · 通信、保存容量、Firebaseの設定を確認してください。')}
+ finally{busy=false}
+}
+async function connectCloud(config,password){
+ $('loginForm').hidden=true
+ $('logout').hidden=false
+ state('接続中…')
+ try{
+  const {projectId,apiKey,databaseURL,email}=config
+  const url=new URL(databaseURL)
+  if(!/^https:\/\/[a-z0-9-]+(?:\.firebaseio\.com|\.[a-z0-9-]+\.firebasedatabase\.app)\/?$/.test(databaseURL)||!url.hostname.startsWith(projectId+'-')&&url.hostname.split('.')[0]!==projectId)throw Error()
+  const [app,auth,db]=await Promise.all([
+   import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
+   import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+   import('https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js')])
+  const instance=app.initializeApp({projectId,apiKey,databaseURL},'kotonoha')
+  const session=auth.getAuth(instance)
+  window.syncSession={session,auth}
+  await session.authStateReady()
+  const user=password?(await auth.signInWithEmailAndPassword(session,email,password)).user:session.currentUser
+  if(!user||user.email.toLowerCase()!==email.toLowerCase())throw Error()
+  localStorage.setItem(syncKey,JSON.stringify(config))
+  const storage=syncKey+'.'+url.hostname+'.'+user.uid
+  baseline=JSON.parse(localStorage.getItem(storage)||'null')
+  const database=db.getDatabase(instance)
+  const ref=db.ref(database,'users/'+user.uid+'/library')
+  cloud={storage,db,ref,session,auth}
+  db.onValue(db.ref(database,'.info/connected'),snap=>{
+   state(snap.val()?'接続済み · 同期を確認中':'オフライン · 再接続後に同期します')
+   if(snap.val())scheduleSync(500)
+  })
+  db.onValue(ref,snap=>{remote=snap.val();scheduleSync(100)},()=>state('アクセスできません。データベースのルールとUIDを確認してください。'))
+ }catch{state('接続できません。オンラインで再読み込みするか、同期を解除して設定を確認してください。')}
+}
+async function disconnectCloud(){
+ if(!confirm('この端末の同期を解除しますか？ 端末とクラウドの単語帳は残ります。'))return
+ localStorage.removeItem(syncKey)
+ if(window.syncSession)await window.syncSession.auth.signOut(window.syncSession.session)
+ location.reload()
+}
+$('loginForm').onsubmit=e=>{
+ e.preventDefault()
+ const password=$('pass').value
+ $('pass').value=''
+ connectCloud({projectId:$('project').value.trim(),apiKey:$('apiKey').value.trim(),databaseURL:$('dbUrl').value.trim(),email:$('email').value.trim()},password)
+}
+window.addEventListener('online',()=>{if(cloud)scheduleSync(300);else if(savedCloud)connectCloud(savedCloud)})
+document.addEventListener('visibilitychange',()=>scheduleSync(100))
+let savedCloud
+try{savedCloud=JSON.parse(localStorage.getItem(syncKey))}catch{}
+if(savedCloud)connectCloud(savedCloud)
+
 home()
 if(hosted){
  const status=document.createElement('p')
